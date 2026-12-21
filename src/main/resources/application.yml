@@ -1,0 +1,42 @@
+
+spring:
+  config:
+    import: optional:file:.env[.properties]
+
+  # Primary database: MySQL
+  datasource:
+    url: ${MYSQL_URL}
+    username: ${MYSQL_USERNAME}
+    password: ${MYSQL_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  # JPA configuration
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+  # Spring AI - Google Gemini
+  ai:
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY}
+        embedding:
+          api-key: ${GEMINI_API_KEY}
+          text:
+            model: gemini-embedding-001
+            dimensions: 1536
+
+# Secondary database: PostgreSQL
+app:
+  datasource:
+    pgvector:
+      url: jdbc:postgresql://localhost:5433/${POSTGRES_DB}
+      username: ${POSTGRES_USER}
+      password: ${POSTGRES_PASSWORD}
+      driver-class-name: org.postgresql.Driver
+      configuration:
+        maximum-pool-size: 5
