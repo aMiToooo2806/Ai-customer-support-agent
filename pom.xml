@@ -11,8 +11,11 @@
 	<groupId>com.amit</groupId>
 	<artifactId>ai-customer-support-agent</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name/>
-	<description/>
+	<name>AI Customer Support Agent</name>
+	<description>
+		AI-powered customer support platform using Spring Boot,
+		Spring AI, Gemini, RAG and PGVector.
+	</description>
 	<url/>
 	<licenses>
 		<license/>
