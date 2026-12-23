@@ -40,3 +40,7 @@ app:
       driver-class-name: org.postgresql.Driver
       configuration:
         maximum-pool-size: 5
+
+  jwt:
+    secret: ${JWT_SECRET}
+    expiration-ms: ${JWT_EXPIRATION_MS}
