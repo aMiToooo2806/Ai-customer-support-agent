@@ -1,5 +1,8 @@
 package com.amit.supportagent.service.conversation;
 
+import com.amit.supportagent.ai.ConversationHistoryMapper;
+import com.amit.supportagent.ai.GeminiChatService;
+import com.amit.supportagent.dto.ChatResponse;
 import com.amit.supportagent.dto.conversation.ConversationResponse;
 import com.amit.supportagent.dto.conversation.CreateConversationRequest;
 import com.amit.supportagent.dto.conversation.MessageResponse;
@@ -20,8 +23,11 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.ai.chat.messages.Message;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.List;
 
 @Service
 public class ConversationService {
@@ -29,13 +35,17 @@ public class ConversationService {
     private final ConversationRepository conversationRepository;
     private final CustomerRepository customerRepository;
     private final ChatMessageRepository chatMessageRepository;
+    private final GeminiChatService geminiChatService;
+    private final ConversationMessageService conversationMessageService;
 
     public ConversationService(
             ConversationRepository conversationRepository,
-            CustomerRepository customerRepository, ChatMessageRepository chatMessageRepository) {
+            CustomerRepository customerRepository, ChatMessageRepository chatMessageRepository, GeminiChatService geminiChatService, ConversationMessageService conversationMessageService) {
         this.conversationRepository = conversationRepository;
         this.customerRepository = customerRepository;
         this.chatMessageRepository = chatMessageRepository;
+        this.geminiChatService = geminiChatService;
+        this.conversationMessageService = conversationMessageService;
     }
 
     @Transactional
@@ -113,33 +123,56 @@ public class ConversationService {
                 conversation.getUpdatedAt()
         );
     }
-    @Transactional
-    public MessageResponse sendMessage(
+
+
+    public ChatResponse sendMessage(
             Long conversationId,
             Long userId,
             SendMessageRequest request) {
 
-        Conversation conversation = conversationRepository
-                .findByIdAndCustomerUserId(conversationId, userId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Conversation not found"));
+        // Transaction 1: Save user message and retrieve history.
+        List<ChatMessage> history =
+                conversationMessageService.saveUserMessageAndGetHistory(
+                        conversationId,
+                        userId,
+                        request.getContent());
 
-        ChatMessage message = new ChatMessage();
-        message.setConversation(conversation);
-        message.setRole(MessageRole.USER);
-        message.setContent(request.getContent());
+        // No database transaction is held during this Gemini API call.
+        List<Message> conversationHistory =
+                ConversationHistoryMapper.toSpringAiMessages(history);
 
-        ChatMessage savedMessage = chatMessageRepository.save(message);
-        conversation.setUpdatedAt(LocalDateTime.now());
+        String assistantContent =
+                geminiChatService.generateResponse(conversationHistory);
 
-        return new MessageResponse(
-                savedMessage.getId(),
-                conversation.getId(),
-                savedMessage.getRole(),
-                savedMessage.getContent(),
-                savedMessage.getCreatedAt()
+        // Transaction 2: Save the assistant response.
+        ChatMessage savedAssistantMessage =
+                conversationMessageService.saveAssistantMessage(
+                        conversationId,
+                        assistantContent);
+
+        // Build the response DTOs.
+        ChatMessage savedUserMessage = history.get(history.size() - 1);
+
+        MessageResponse userResponse = new MessageResponse(
+                savedUserMessage.getId(),
+                conversationId,
+                savedUserMessage.getRole(),
+                savedUserMessage.getContent(),
+                savedUserMessage.getCreatedAt()
         );
+
+        MessageResponse assistantResponse = new MessageResponse(
+                savedAssistantMessage.getId(),
+                conversationId,
+                savedAssistantMessage.getRole(),
+                savedAssistantMessage.getContent(),
+                savedAssistantMessage.getCreatedAt()
+        );
+
+        return new ChatResponse(userResponse, assistantResponse);
     }
+
+
 
     @Transactional(readOnly = true)
     public Page<MessageResponse> getConversationMessages(
@@ -193,5 +226,23 @@ public class ConversationService {
                 conversation.getCreatedAt(),
                 conversation.getUpdatedAt()
         );
+    }
+
+    private String generateAssistantResponse(Conversation conversation) {
+
+        List<ChatMessage> recentMessages =
+                chatMessageRepository
+                        .findTop20ByConversationIdOrderByCreatedAtDesc(
+                                conversation.getId());
+
+        // Reverse the messages to chronological order.
+        Collections.reverse(recentMessages);
+
+        // Convert database entities into Spring AI messages.
+        List<Message> conversationHistory =
+                ConversationHistoryMapper.toSpringAiMessages(recentMessages);
+
+        // Send the complete conversation history to Gemini.
+        return geminiChatService.generateResponse(conversationHistory);
     }
 }

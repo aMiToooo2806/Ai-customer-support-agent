@@ -1,5 +1,6 @@
 package com.amit.supportagent.controller;
 
+import com.amit.supportagent.dto.ChatResponse;
 import com.amit.supportagent.dto.conversation.ConversationResponse;
 import com.amit.supportagent.dto.conversation.CreateConversationRequest;
 import com.amit.supportagent.dto.conversation.MessageResponse;
@@ -63,19 +64,16 @@ public class ConversationController {
     }
 
     @PostMapping("/{conversationId}/messages")
-    public ResponseEntity<MessageResponse> sendMessage(
+    public ResponseEntity<ChatResponse> sendMessage(
             @PathVariable Long conversationId,
             @Valid @RequestBody SendMessageRequest request) {
 
         Long userId = currentUserService.getCurrentUserId();
 
-        MessageResponse response = conversationService.sendMessage(
-                conversationId,
-                userId,
-                request
-        );
+        ChatResponse response = conversationService.sendMessage(
+                conversationId, userId, request);
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.ok(response);
     }
 
     @GetMapping("/{conversationId}/messages")
