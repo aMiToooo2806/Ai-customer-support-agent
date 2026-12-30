@@ -1,3 +1,4 @@
+
 package com.amit.supportagent.service.conversation;
 
 import com.amit.supportagent.ai.ConversationHistoryMapper;
@@ -11,22 +12,21 @@ import com.amit.supportagent.entity.ChatMessage;
 import com.amit.supportagent.entity.Conversation;
 import com.amit.supportagent.entity.Customer;
 import com.amit.supportagent.enums.ConversationStatus;
-import com.amit.supportagent.enums.MessageRole;
 import com.amit.supportagent.exception.ResourceNotFoundException;
+import com.amit.supportagent.rag.service.DocumentRetrievalService;
 import com.amit.supportagent.repository.ChatMessageRepository;
 import com.amit.supportagent.repository.ConversationRepository;
 import com.amit.supportagent.repository.CustomerRepository;
 import com.amit.supportagent.util.PaginationValidator;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.ai.chat.messages.Message;
 
-import java.time.LocalDateTime;
-import java.util.Collections;
 import java.util.List;
 
 @Service
@@ -37,15 +37,22 @@ public class ConversationService {
     private final ChatMessageRepository chatMessageRepository;
     private final GeminiChatService geminiChatService;
     private final ConversationMessageService conversationMessageService;
+    private final DocumentRetrievalService documentRetrievalService;
 
     public ConversationService(
             ConversationRepository conversationRepository,
-            CustomerRepository customerRepository, ChatMessageRepository chatMessageRepository, GeminiChatService geminiChatService, ConversationMessageService conversationMessageService) {
+            CustomerRepository customerRepository,
+            ChatMessageRepository chatMessageRepository,
+            GeminiChatService geminiChatService,
+            ConversationMessageService conversationMessageService,
+            DocumentRetrievalService documentRetrievalService) {
+
         this.conversationRepository = conversationRepository;
         this.customerRepository = customerRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.geminiChatService = geminiChatService;
         this.conversationMessageService = conversationMessageService;
+        this.documentRetrievalService = documentRetrievalService;
     }
 
     @Transactional
@@ -124,33 +131,58 @@ public class ConversationService {
         );
     }
 
-
     public ChatResponse sendMessage(
             Long conversationId,
             Long userId,
             SendMessageRequest request) {
 
-        // Transaction 1: Save user message and retrieve history.
         List<ChatMessage> history =
                 conversationMessageService.saveUserMessageAndGetHistory(
                         conversationId,
                         userId,
                         request.getContent());
 
-        // No database transaction is held during this Gemini API call.
         List<Message> conversationHistory =
                 ConversationHistoryMapper.toSpringAiMessages(history);
 
-        String assistantContent =
-                geminiChatService.generateResponse(conversationHistory);
+        List<Document> relevantDocuments =
+                documentRetrievalService.retrieveRelevantDocuments(
+                        request.getContent()
+                );
 
-        // Transaction 2: Save the assistant response.
+        String retrievedContext = relevantDocuments.stream()
+                .map(document -> {
+                    String source =
+                            (String) document.getMetadata().get("source");
+
+                    return """
+                            Source: %s
+                            Content:
+                            %s
+                            """.formatted(source, document.getText());
+                })
+                .collect(java.util.stream.Collectors.joining("\n\n"));
+
+        if (retrievedContext.isBlank()) {
+            retrievedContext = """
+                    No relevant company documents were found.
+                    Do not invent company-specific information.
+                    Inform the customer that the available knowledge base
+                    does not contain enough information to answer.
+                    """;
+        }
+
+        String assistantContent =
+                geminiChatService.generateResponse(
+                        conversationHistory,
+                        retrievedContext
+                );
+
         ChatMessage savedAssistantMessage =
                 conversationMessageService.saveAssistantMessage(
                         conversationId,
                         assistantContent);
 
-        // Build the response DTOs.
         ChatMessage savedUserMessage = history.get(history.size() - 1);
 
         MessageResponse userResponse = new MessageResponse(
@@ -169,10 +201,19 @@ public class ConversationService {
                 savedAssistantMessage.getCreatedAt()
         );
 
-        return new ChatResponse(userResponse, assistantResponse);
+        List<String> sources = relevantDocuments.stream()
+                .map(document ->
+                        (String) document.getMetadata().get("source"))
+                .filter(source -> source != null && !source.isBlank())
+                .distinct()
+                .toList();
+
+        return new ChatResponse(
+                userResponse,
+                assistantResponse,
+                sources
+        );
     }
-
-
 
     @Transactional(readOnly = true)
     public Page<MessageResponse> getConversationMessages(
@@ -183,7 +224,6 @@ public class ConversationService {
 
         PaginationValidator.validate(page, size);
 
-        // Verify that the conversation belongs to the authenticated customer.
         Conversation conversation = conversationRepository
                 .findByIdAndCustomerUserId(conversationId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -226,23 +266,5 @@ public class ConversationService {
                 conversation.getCreatedAt(),
                 conversation.getUpdatedAt()
         );
-    }
-
-    private String generateAssistantResponse(Conversation conversation) {
-
-        List<ChatMessage> recentMessages =
-                chatMessageRepository
-                        .findTop20ByConversationIdOrderByCreatedAtDesc(
-                                conversation.getId());
-
-        // Reverse the messages to chronological order.
-        Collections.reverse(recentMessages);
-
-        // Convert database entities into Spring AI messages.
-        List<Message> conversationHistory =
-                ConversationHistoryMapper.toSpringAiMessages(recentMessages);
-
-        // Send the complete conversation history to Gemini.
-        return geminiChatService.generateResponse(conversationHistory);
     }
 }
