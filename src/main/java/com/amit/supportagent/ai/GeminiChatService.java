@@ -1,6 +1,8 @@
 
 package com.amit.supportagent.ai;
 
+import com.amit.supportagent.ai.tools.CustomerSupportTools;
+import com.amit.supportagent.ai.tools.TicketWorkflowTools;
 import com.amit.supportagent.exception.AiServiceException;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
@@ -10,27 +12,36 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class GeminiChatService {
 
     private final ChatClient chatClient;
     private final GeminiTokenCounter tokenCounter;
+    private final TicketWorkflowTools ticketWorkflowTools;
+    private final CustomerSupportTools customerSupportTools;
     private final int maxInputTokens;
 
     public GeminiChatService(
             ChatClient chatClient,
             GeminiTokenCounter tokenCounter,
+            TicketWorkflowTools ticketWorkflowTools,
+            CustomerSupportTools customerSupportTools,
             @Value("${app.ai.context.max-input-tokens:12000}")
             int maxInputTokens) {
 
         this.chatClient = chatClient;
         this.tokenCounter = tokenCounter;
+        this.ticketWorkflowTools = ticketWorkflowTools;
+        this.customerSupportTools = customerSupportTools;
         this.maxInputTokens = maxInputTokens;
     }
 
     // General AI conversation
-    public String generateResponse(List<Message> conversationHistory) {
+    public String generateResponse(
+            Long conversationId,
+            List<Message> conversationHistory) {
 
         try {
             List<Message> trimmedHistory =
@@ -43,8 +54,13 @@ public class GeminiChatService {
             return chatClient.prompt()
                     .system(SupportAgentPrompt.SYSTEM_PROMPT)
                     .messages(trimmedHistory)
+                    .tools(ticketWorkflowTools, customerSupportTools)
+                    .toolContext(Map.of("conversationId", conversationId))
                     .call()
                     .content();
+
+        } catch (AiServiceException ex) {
+            throw ex;
 
         } catch (Exception ex) {
             throw new AiServiceException(
@@ -56,6 +72,7 @@ public class GeminiChatService {
 
     // RAG-enabled AI conversation
     public String generateResponse(
+            Long conversationId,
             List<Message> conversationHistory,
             String retrievedContext) {
 
@@ -95,10 +112,12 @@ public class GeminiChatService {
                     .system(SupportAgentPrompt.SYSTEM_PROMPT)
                     .system(ragInstructions)
                     .messages(trimmedHistory)
+                    .tools(ticketWorkflowTools, customerSupportTools)
+                    .toolContext(Map.of("conversationId", conversationId))
                     .call()
                     .content();
 
-        }catch (AiServiceException ex) {
+        } catch (AiServiceException ex) {
             throw ex;
 
         } catch (Exception ex) {
@@ -139,7 +158,6 @@ public class GeminiChatService {
                 );
             }
 
-            // Remove the oldest conversation turn.
             removeOldestConversationTurn(messages);
         }
     }
@@ -181,13 +199,11 @@ public class GeminiChatService {
 
         Message firstMessage = messages.get(0);
 
-        // Remove an orphaned assistant message.
         if (firstMessage.getMessageType() == MessageType.ASSISTANT) {
             messages.remove(0);
             return;
         }
 
-        // Remove an older user-assistant pair together.
         if (firstMessage.getMessageType() == MessageType.USER
                 && messages.size() > 1
                 && messages.get(1).getMessageType() == MessageType.ASSISTANT) {
@@ -197,7 +213,6 @@ public class GeminiChatService {
             return;
         }
 
-        // Remove an incomplete oldest message.
         messages.remove(0);
     }
 }
