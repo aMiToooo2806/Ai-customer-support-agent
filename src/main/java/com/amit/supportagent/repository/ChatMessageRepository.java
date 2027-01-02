@@ -1,3 +1,4 @@
+
 package com.amit.supportagent.repository;
 
 import com.amit.supportagent.entity.ChatMessage;
@@ -14,6 +15,9 @@ public interface ChatMessageRepository
             Long conversationId,
             Pageable pageable
     );
-    List<ChatMessage> findTop20ByConversationIdOrderByCreatedAtDesc(
-            Long conversationId);
+
+    List<ChatMessage> findByConversationId(
+            Long conversationId,
+            Pageable pageable
+    );
 }

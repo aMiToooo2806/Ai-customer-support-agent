@@ -181,7 +181,9 @@ public class ConversationService {
         ChatMessage savedAssistantMessage =
                 conversationMessageService.saveAssistantMessage(
                         conversationId,
-                        assistantContent);
+                        userId,
+                        assistantContent
+                );
 
         ChatMessage savedUserMessage = history.get(history.size() - 1);
 
@@ -201,10 +203,14 @@ public class ConversationService {
                 savedAssistantMessage.getCreatedAt()
         );
 
+        // Return only filenames explicitly cited by the assistant.
         List<String> sources = relevantDocuments.stream()
                 .map(document ->
                         (String) document.getMetadata().get("source"))
                 .filter(source -> source != null && !source.isBlank())
+                .filter(source ->
+                        assistantContent.toLowerCase()
+                                .contains(source.toLowerCase()))
                 .distinct()
                 .toList();
 

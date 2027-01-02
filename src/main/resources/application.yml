@@ -47,7 +47,12 @@ app:
       driver-class-name: org.postgresql.Driver
       configuration:
         maximum-pool-size: 5
-
+  ai:
+    memory:
+      max-messages: 20
+    context:
+      max-input-tokens: 12000
+      max-output-tokens: 1500
   jwt:
     secret: ${JWT_SECRET}
     expiration-ms: ${JWT_EXPIRATION_MS}
